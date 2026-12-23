@@ -1,0 +1,316 @@
+// @doc_ref: SPEC-TESTUDO-JMH-MICROBENCH-01 | @work_order: AL-DEV-239
+// ==============================================================================
+// TESTUDO-JMX JMH MICRO-BENCHMARK & 64B CACHE-LINE CONTENTION GATE KERNEL
+// File: packages/testudo-jmx/src/aegis/testudo_jmh_microbench_gate_kernel.aeg
+//
+// Formally proves with Z3 (100% UNSAT, _spec + @equiv pairs):
+//   1. testudo_jmh_verify_cacheline_slot_layout(_spec):
+//      - vu_count >= 1, slot_bytes == 64, align_bytes == 64,
+//        adjacent_stride_bytes >= 64, (adjacent_stride_bytes % 64) == 0 (-9660)
+//   2. testudo_jmh_verify_benchmark_harness_integrity(_spec):
+//      - warmup_iters >= 3 && measure_iters >= 5 && total_ops >= 1 (-9661)
+//      - blackhole_checksum_nonzero == 1 (-9662)
+//      - 0 < p50_ns <= p95_ns <= p99_ns <= p9999_ns (-9663)
+//   3. testudo_jmh_evaluate_contention_advantage_gate(_spec):
+//      - java_semantic_digest != 0 && java_semantic_digest == go_semantic_digest (-9664)
+//      - jmeter_jvm_ops_per_sec >= 1 && testudo_ops_per_sec > jmeter_jvm_ops_per_sec (-9665)
+//      - testudo_alloc_bytes_per_op >= 0 && jmeter_jvm_alloc_bytes_per_op >= 0 &&
+//        testudo_alloc_bytes_per_op <= jmeter_jvm_alloc_bytes_per_op (-9666)
+//      - Returns verified speedup tier (10 = >=10x, 5 = >=5x, 2 = >=2x, 1 = >1x)
+//
+// Strict Rule 6: Zero em-dashes and zero en-dashes across all source and comments.
+// ==============================================================================
+
+module testudo_jmh_microbench_gate_kernel;
+
+const ORACLE_JMH_GATE_PASS: i64 = 1;
+
+const ERR_JMH_FALSE_SHARING_LAYOUT: i64 = -9660;
+const ERR_JMH_BENCH_UNWARMED: i64 = -9661;
+const ERR_JMH_BENCH_DCE_BLACKHOLE_ZERO: i64 = -9662;
+const ERR_JMH_QUANTILE_INVERSION: i64 = -9663;
+const ERR_JMH_SEMANTIC_DIGEST_MISMATCH: i64 = -9664;
+const ERR_JMH_THROUGHPUT_REGRESSION: i64 = -9665;
+const ERR_JMH_ALLOC_REGRESSION: i64 = -9666;
+
+@align(64)
+struct TestudoVuSlot64 {
+  vu_id_u64: u64,
+  iter_counter_u64: u64,
+  rng_state_u64: u64,
+  last_latency_ns_u64: u64,
+  csrf_hash_u64: u64,
+  ticket_hash_u64: u64,
+  grant_hash_u64: u64,
+  flags_and_epoch_u64: u64
+}
+
+// ------------------------------------------------------------------------------
+// 1. 64-Byte L1d Cache-Line VU Slot Isolation Gate (@equiv Proven)
+// ------------------------------------------------------------------------------
+@pure
+@requires(
+  slot_bytes >= -1024 && slot_bytes <= 4096 &&
+  align_bytes >= -1024 && align_bytes <= 4096 &&
+  adjacent_stride_bytes >= -1024 && adjacent_stride_bytes <= 65536 &&
+  vu_count >= -1024 && vu_count <= 1000000
+)
+@ensures(
+  (result == ORACLE_JMH_GATE_PASS || result == ERR_JMH_FALSE_SHARING_LAYOUT) &&
+  (result != ORACLE_JMH_GATE_PASS || (
+    vu_count >= 1 && slot_bytes == 64 && align_bytes == 64 &&
+    adjacent_stride_bytes >= 64 && (adjacent_stride_bytes % 64) == 0
+  ))
+)
+export fn testudo_jmh_verify_cacheline_slot_layout_spec(
+  slot_bytes: i64,
+  align_bytes: i64,
+  adjacent_stride_bytes: i64,
+  vu_count: i64
+) -> i64 {
+  if (vu_count < 1 || slot_bytes != 64 || align_bytes != 64) {
+    return ERR_JMH_FALSE_SHARING_LAYOUT;
+  }
+  if (adjacent_stride_bytes < 64 || (adjacent_stride_bytes % 64) != 0) {
+    return ERR_JMH_FALSE_SHARING_LAYOUT;
+  }
+  return ORACLE_JMH_GATE_PASS;
+}
+
+@pure
+@requires(
+  slot_bytes >= -1024 && slot_bytes <= 4096 &&
+  align_bytes >= -1024 && align_bytes <= 4096 &&
+  adjacent_stride_bytes >= -1024 && adjacent_stride_bytes <= 65536 &&
+  vu_count >= -1024 && vu_count <= 1000000
+)
+@ensures(
+  (result == ORACLE_JMH_GATE_PASS || result == ERR_JMH_FALSE_SHARING_LAYOUT) &&
+  (result != ORACLE_JMH_GATE_PASS || (
+    vu_count >= 1 && slot_bytes == 64 && align_bytes == 64 &&
+    adjacent_stride_bytes >= 64 && (adjacent_stride_bytes % 64) == 0
+  ))
+)
+@equiv(testudo_jmh_verify_cacheline_slot_layout_spec)
+export fn testudo_jmh_verify_cacheline_slot_layout(
+  slot_bytes: i64,
+  align_bytes: i64,
+  adjacent_stride_bytes: i64,
+  vu_count: i64
+) -> i64 {
+  let valid_geom: bool = (vu_count >= 1) &&
+                         (slot_bytes == 64) &&
+                         (align_bytes == 64) &&
+                         (adjacent_stride_bytes >= 64) &&
+                         ((adjacent_stride_bytes % 64) == 0);
+  if (!valid_geom) {
+    return ERR_JMH_FALSE_SHARING_LAYOUT;
+  }
+  return ORACLE_JMH_GATE_PASS;
+}
+
+// ------------------------------------------------------------------------------
+// 2. JMH Warmup, Anti-DCE Blackhole & Quantile Monotonicity Gate (@equiv Proven)
+// ------------------------------------------------------------------------------
+@pure
+@requires(
+  warmup_iters >= -100 && warmup_iters <= 10000 &&
+  measure_iters >= -100 && measure_iters <= 10000 &&
+  total_ops >= -1000 && total_ops <= 1000000000000 &&
+  blackhole_checksum_nonzero >= -10 && blackhole_checksum_nonzero <= 10 &&
+  p50_ns >= -1000 && p50_ns <= 1000000000000 &&
+  p95_ns >= -1000 && p95_ns <= 1000000000000 &&
+  p99_ns >= -1000 && p99_ns <= 1000000000000 &&
+  p9999_ns >= -1000 && p9999_ns <= 1000000000000
+)
+@ensures(
+  (result == ORACLE_JMH_GATE_PASS ||
+   result == ERR_JMH_BENCH_UNWARMED ||
+   result == ERR_JMH_BENCH_DCE_BLACKHOLE_ZERO ||
+   result == ERR_JMH_QUANTILE_INVERSION) &&
+  (result != ORACLE_JMH_GATE_PASS || (
+    warmup_iters >= 3 && measure_iters >= 5 && total_ops >= 1 &&
+    blackhole_checksum_nonzero == 1 &&
+    p50_ns > 0 && p50_ns <= p95_ns && p95_ns <= p99_ns && p99_ns <= p9999_ns
+  ))
+)
+export fn testudo_jmh_verify_benchmark_harness_integrity_spec(
+  warmup_iters: i64,
+  measure_iters: i64,
+  total_ops: i64,
+  blackhole_checksum_nonzero: i64,
+  p50_ns: i64,
+  p95_ns: i64,
+  p99_ns: i64,
+  p9999_ns: i64
+) -> i64 {
+  if (warmup_iters < 3 || measure_iters < 5 || total_ops < 1) {
+    return ERR_JMH_BENCH_UNWARMED;
+  }
+  if (blackhole_checksum_nonzero != 1) {
+    return ERR_JMH_BENCH_DCE_BLACKHOLE_ZERO;
+  }
+  if (p50_ns <= 0 || p50_ns > p95_ns || p95_ns > p99_ns || p99_ns > p9999_ns) {
+    return ERR_JMH_QUANTILE_INVERSION;
+  }
+  return ORACLE_JMH_GATE_PASS;
+}
+
+@pure
+@requires(
+  warmup_iters >= -100 && warmup_iters <= 10000 &&
+  measure_iters >= -100 && measure_iters <= 10000 &&
+  total_ops >= -1000 && total_ops <= 1000000000000 &&
+  blackhole_checksum_nonzero >= -10 && blackhole_checksum_nonzero <= 10 &&
+  p50_ns >= -1000 && p50_ns <= 1000000000000 &&
+  p95_ns >= -1000 && p95_ns <= 1000000000000 &&
+  p99_ns >= -1000 && p99_ns <= 1000000000000 &&
+  p9999_ns >= -1000 && p9999_ns <= 1000000000000
+)
+@ensures(
+  (result == ORACLE_JMH_GATE_PASS ||
+   result == ERR_JMH_BENCH_UNWARMED ||
+   result == ERR_JMH_BENCH_DCE_BLACKHOLE_ZERO ||
+   result == ERR_JMH_QUANTILE_INVERSION) &&
+  (result != ORACLE_JMH_GATE_PASS || (
+    warmup_iters >= 3 && measure_iters >= 5 && total_ops >= 1 &&
+    blackhole_checksum_nonzero == 1 &&
+    p50_ns > 0 && p50_ns <= p95_ns && p95_ns <= p99_ns && p99_ns <= p9999_ns
+  ))
+)
+@equiv(testudo_jmh_verify_benchmark_harness_integrity_spec)
+export fn testudo_jmh_verify_benchmark_harness_integrity(
+  warmup_iters: i64,
+  measure_iters: i64,
+  total_ops: i64,
+  blackhole_checksum_nonzero: i64,
+  p50_ns: i64,
+  p95_ns: i64,
+  p99_ns: i64,
+  p9999_ns: i64
+) -> i64 {
+  let warmed_ok: bool = (warmup_iters >= 3) && (measure_iters >= 5) && (total_ops >= 1);
+  if (!warmed_ok) {
+    return ERR_JMH_BENCH_UNWARMED;
+  }
+  if (blackhole_checksum_nonzero != 1) {
+    return ERR_JMH_BENCH_DCE_BLACKHOLE_ZERO;
+  }
+  let quant_ok: bool = (p50_ns > 0) &&
+                       (p50_ns <= p95_ns) &&
+                       (p95_ns <= p99_ns) &&
+                       (p99_ns <= p9999_ns);
+  if (!quant_ok) {
+    return ERR_JMH_QUANTILE_INVERSION;
+  }
+  return ORACLE_JMH_GATE_PASS;
+}
+
+// ------------------------------------------------------------------------------
+// 3. Semantic Parity, Lock-Free Throughput & Allocation Superiority Gate (@equiv)
+// ------------------------------------------------------------------------------
+@pure
+@requires(
+  jmeter_jvm_ops_per_sec >= -1000 && jmeter_jvm_ops_per_sec <= 100000000000 &&
+  testudo_ops_per_sec >= -1000 && testudo_ops_per_sec <= 100000000000 &&
+  jmeter_jvm_alloc_bytes_per_op >= -1000 && jmeter_jvm_alloc_bytes_per_op <= 1000000000 &&
+  testudo_alloc_bytes_per_op >= -1000 && testudo_alloc_bytes_per_op <= 1000000000
+)
+@ensures(
+  (result == 10 || result == 5 || result == 2 || result == 1 ||
+   result == ERR_JMH_SEMANTIC_DIGEST_MISMATCH ||
+   result == ERR_JMH_THROUGHPUT_REGRESSION ||
+   result == ERR_JMH_ALLOC_REGRESSION) &&
+  (result < 1 || (
+    java_semantic_digest != 0 && java_semantic_digest == go_semantic_digest &&
+    jmeter_jvm_ops_per_sec >= 1 && testudo_ops_per_sec > jmeter_jvm_ops_per_sec &&
+    testudo_alloc_bytes_per_op >= 0 && jmeter_jvm_alloc_bytes_per_op >= 0 &&
+    testudo_alloc_bytes_per_op <= jmeter_jvm_alloc_bytes_per_op
+  ))
+)
+export fn testudo_jmh_evaluate_contention_advantage_gate_spec(
+  java_semantic_digest: i64,
+  go_semantic_digest: i64,
+  jmeter_jvm_ops_per_sec: i64,
+  testudo_ops_per_sec: i64,
+  jmeter_jvm_alloc_bytes_per_op: i64,
+  testudo_alloc_bytes_per_op: i64
+) -> i64 {
+  if (java_semantic_digest == 0 || java_semantic_digest != go_semantic_digest) {
+    return ERR_JMH_SEMANTIC_DIGEST_MISMATCH;
+  }
+  if (jmeter_jvm_ops_per_sec < 1 || testudo_ops_per_sec <= jmeter_jvm_ops_per_sec) {
+    return ERR_JMH_THROUGHPUT_REGRESSION;
+  }
+  if (testudo_alloc_bytes_per_op < 0 || jmeter_jvm_alloc_bytes_per_op < 0 ||
+      testudo_alloc_bytes_per_op > jmeter_jvm_alloc_bytes_per_op) {
+    return ERR_JMH_ALLOC_REGRESSION;
+  }
+  if (testudo_ops_per_sec >= (jmeter_jvm_ops_per_sec * 10)) {
+    return 10;
+  }
+  if (testudo_ops_per_sec >= (jmeter_jvm_ops_per_sec * 5)) {
+    return 5;
+  }
+  if (testudo_ops_per_sec >= (jmeter_jvm_ops_per_sec * 2)) {
+    return 2;
+  }
+  return 1;
+}
+
+@pure
+@requires(
+  jmeter_jvm_ops_per_sec >= -1000 && jmeter_jvm_ops_per_sec <= 100000000000 &&
+  testudo_ops_per_sec >= -1000 && testudo_ops_per_sec <= 100000000000 &&
+  jmeter_jvm_alloc_bytes_per_op >= -1000 && jmeter_jvm_alloc_bytes_per_op <= 1000000000 &&
+  testudo_alloc_bytes_per_op >= -1000 && testudo_alloc_bytes_per_op <= 1000000000
+)
+@ensures(
+  (result == 10 || result == 5 || result == 2 || result == 1 ||
+   result == ERR_JMH_SEMANTIC_DIGEST_MISMATCH ||
+   result == ERR_JMH_THROUGHPUT_REGRESSION ||
+   result == ERR_JMH_ALLOC_REGRESSION) &&
+  (result < 1 || (
+    java_semantic_digest != 0 && java_semantic_digest == go_semantic_digest &&
+    jmeter_jvm_ops_per_sec >= 1 && testudo_ops_per_sec > jmeter_jvm_ops_per_sec &&
+    testudo_alloc_bytes_per_op >= 0 && jmeter_jvm_alloc_bytes_per_op >= 0 &&
+    testudo_alloc_bytes_per_op <= jmeter_jvm_alloc_bytes_per_op
+  ))
+)
+@equiv(testudo_jmh_evaluate_contention_advantage_gate_spec)
+export fn testudo_jmh_evaluate_contention_advantage_gate(
+  java_semantic_digest: i64,
+  go_semantic_digest: i64,
+  jmeter_jvm_ops_per_sec: i64,
+  testudo_ops_per_sec: i64,
+  jmeter_jvm_alloc_bytes_per_op: i64,
+  testudo_alloc_bytes_per_op: i64
+) -> i64 {
+  let digest_ok: bool = (java_semantic_digest != 0) && (java_semantic_digest == go_semantic_digest);
+  if (!digest_ok) {
+    return ERR_JMH_SEMANTIC_DIGEST_MISMATCH;
+  }
+  let tput_ok: bool = (jmeter_jvm_ops_per_sec >= 1) && (testudo_ops_per_sec > jmeter_jvm_ops_per_sec);
+  if (!tput_ok) {
+    return ERR_JMH_THROUGHPUT_REGRESSION;
+  }
+  let alloc_ok: bool = (testudo_alloc_bytes_per_op >= 0) &&
+                       (jmeter_jvm_alloc_bytes_per_op >= 0) &&
+                       (testudo_alloc_bytes_per_op <= jmeter_jvm_alloc_bytes_per_op);
+  if (!alloc_ok) {
+    return ERR_JMH_ALLOC_REGRESSION;
+  }
+  let is_10x: bool = testudo_ops_per_sec >= (jmeter_jvm_ops_per_sec * 10);
+  if (is_10x) {
+    return 10;
+  }
+  let is_5x: bool = testudo_ops_per_sec >= (jmeter_jvm_ops_per_sec * 5);
+  if (is_5x) {
+    return 5;
+  }
+  let is_2x: bool = testudo_ops_per_sec >= (jmeter_jvm_ops_per_sec * 2);
+  if (is_2x) {
+    return 2;
+  }
+  return 1;
+}

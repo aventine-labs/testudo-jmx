@@ -1,0 +1,346 @@
+// @doc_ref: SPEC-TESTUDO-GC-SAFEPOINT-01 | @work_order: AL-DEV-240
+// ==============================================================================
+// TESTUDO-JMX INSTANT MOCK SUT & JVM GC/SAFEPOINT BREAKING-POINT GATE KERNEL
+// File: packages/testudo-jmx/src/aegis/testudo_gc_safepoint_gate_kernel.aeg
+//
+// Formally proves with Z3 (100% UNSAT, _spec + @equiv pairs):
+//   1. testudo_gc_verify_mock_sut_isolation_gate(_spec):
+//      - requests_completed >= 1000 && http_errors == 0 (-9670)
+//      - mock_p50_us >= 1 && mock_p50_us <= 5000 (-9671)
+//   2. testudo_gc_verify_safepoint_log_telemetry_gate(_spec):
+//      - gc_log_bytes >= 1 && safepoint_events >= 1 (-9672)
+//      - max_at_safepoint_ns >= 0 && max_safepoint_total_ns >= 1 &&
+//        max_safepoint_total_ns >= max_at_safepoint_ns (-9673)
+//      - jvm_rss_kb >= 1 && testudo_rss_kb >= 1 &&
+//        jvm_os_threads >= 1 && testudo_os_threads >= 1 (-9674)
+//   3. testudo_gc_evaluate_breaking_point_advantage_gate(_spec):
+//      - testudo_rss_kb >= 1 && jvm_rss_kb > testudo_rss_kb (-9675)
+//      - testudo_os_threads >= 1 && jvm_os_threads > testudo_os_threads (-9676)
+//      - testudo_ctxt_switches >= 0 && jvm_ctxt_switches > testudo_ctxt_switches (-9677)
+//      - testudo_p99_ns >= 1 && jvm_p99_ns >= testudo_p99_ns (-9678)
+//      - Returns RSS reduction tier (10 = >=10x, 5 = >=5x, 2 = >=2x, 1 = >1x)
+//
+// Strict Rule 6: Zero em-dashes and zero en-dashes across all source and comments.
+// ==============================================================================
+
+module testudo_gc_safepoint_gate_kernel;
+
+const ORACLE_GC_GATE_PASS: i64 = 1;
+
+const ERR_GC_MOCK_REQUEST_OR_HTTP_ERROR: i64 = -9670;
+const ERR_GC_MOCK_SUT_TOO_SLOW: i64 = -9671;
+const ERR_GC_SAFEPOINT_LOG_EMPTY: i64 = -9672;
+const ERR_GC_SAFEPOINT_DURATION_INVALID: i64 = -9673;
+const ERR_GC_PROC_STATUS_INVALID: i64 = -9674;
+const ERR_GC_RSS_REGRESSION: i64 = -9675;
+const ERR_GC_THREAD_COUNT_REGRESSION: i64 = -9676;
+const ERR_GC_CTXT_SWITCH_REGRESSION: i64 = -9677;
+const ERR_GC_TAIL_P99_REGRESSION: i64 = -9678;
+
+@align(64)
+struct TestudoGcSafepointAuditFrame64 {
+  safepoint_events_u64: u64,
+  max_safepoint_total_ns_u64: u64,
+  jvm_rss_kb_u64: u64,
+  testudo_rss_kb_u64: u64,
+  jvm_ctxt_switches_u64: u64,
+  testudo_ctxt_switches_u64: u64,
+  jvm_p99_ns_u64: u64,
+  testudo_p99_ns_u64: u64
+}
+
+// ------------------------------------------------------------------------------
+// 1. Instant-Response Loopback Mock SUT Isolation Gate (@equiv Proven)
+// ------------------------------------------------------------------------------
+@pure
+@requires(
+  requests_completed >= -1000 && requests_completed <= 1000000000 &&
+  http_errors >= -1000 && http_errors <= 1000000000 &&
+  mock_p50_us >= -1000 && mock_p50_us <= 1000000000
+)
+@ensures(
+  (result == ORACLE_GC_GATE_PASS ||
+   result == ERR_GC_MOCK_REQUEST_OR_HTTP_ERROR ||
+   result == ERR_GC_MOCK_SUT_TOO_SLOW) &&
+  (result != ORACLE_GC_GATE_PASS || (
+    requests_completed >= 1000 && http_errors == 0 &&
+    mock_p50_us >= 1 && mock_p50_us <= 5000
+  ))
+)
+export fn testudo_gc_verify_mock_sut_isolation_gate_spec(
+  requests_completed: i64,
+  http_errors: i64,
+  mock_p50_us: i64
+) -> i64 {
+  if (requests_completed < 1000 || http_errors != 0) {
+    return ERR_GC_MOCK_REQUEST_OR_HTTP_ERROR;
+  }
+  if (mock_p50_us < 1 || mock_p50_us > 5000) {
+    return ERR_GC_MOCK_SUT_TOO_SLOW;
+  }
+  return ORACLE_GC_GATE_PASS;
+}
+
+@pure
+@requires(
+  requests_completed >= -1000 && requests_completed <= 1000000000 &&
+  http_errors >= -1000 && http_errors <= 1000000000 &&
+  mock_p50_us >= -1000 && mock_p50_us <= 1000000000
+)
+@ensures(
+  (result == ORACLE_GC_GATE_PASS ||
+   result == ERR_GC_MOCK_REQUEST_OR_HTTP_ERROR ||
+   result == ERR_GC_MOCK_SUT_TOO_SLOW) &&
+  (result != ORACLE_GC_GATE_PASS || (
+    requests_completed >= 1000 && http_errors == 0 &&
+    mock_p50_us >= 1 && mock_p50_us <= 5000
+  ))
+)
+@equiv(testudo_gc_verify_mock_sut_isolation_gate_spec)
+export fn testudo_gc_verify_mock_sut_isolation_gate(
+  requests_completed: i64,
+  http_errors: i64,
+  mock_p50_us: i64
+) -> i64 {
+  let req_ok: bool = (requests_completed >= 1000) && (http_errors == 0);
+  if (!req_ok) {
+    return ERR_GC_MOCK_REQUEST_OR_HTTP_ERROR;
+  }
+  let p50_ok: bool = (mock_p50_us >= 1) && (mock_p50_us <= 5000);
+  if (!p50_ok) {
+    return ERR_GC_MOCK_SUT_TOO_SLOW;
+  }
+  return ORACLE_GC_GATE_PASS;
+}
+
+// ------------------------------------------------------------------------------
+// 2. Unified jmeter_gc.log Safepoint & /proc/$PID/status Telemetry Gate (@equiv)
+// ------------------------------------------------------------------------------
+@pure
+@requires(
+  gc_log_bytes >= -1000 && gc_log_bytes <= 10000000000 &&
+  safepoint_events >= -1000 && safepoint_events <= 1000000000 &&
+  max_at_safepoint_ns >= -1000 && max_at_safepoint_ns <= 1000000000000 &&
+  max_safepoint_total_ns >= -1000 && max_safepoint_total_ns <= 1000000000000 &&
+  jvm_rss_kb >= -1000 && jvm_rss_kb <= 1000000000 &&
+  testudo_rss_kb >= -1000 && testudo_rss_kb <= 1000000000 &&
+  jvm_os_threads >= -1000 && jvm_os_threads <= 1000000 &&
+  testudo_os_threads >= -1000 && testudo_os_threads <= 1000000
+)
+@ensures(
+  (result == ORACLE_GC_GATE_PASS ||
+   result == ERR_GC_SAFEPOINT_LOG_EMPTY ||
+   result == ERR_GC_SAFEPOINT_DURATION_INVALID ||
+   result == ERR_GC_PROC_STATUS_INVALID) &&
+  (result != ORACLE_GC_GATE_PASS || (
+    gc_log_bytes >= 1 && safepoint_events >= 1 &&
+    max_at_safepoint_ns >= 0 && max_safepoint_total_ns >= 1 &&
+    max_safepoint_total_ns >= max_at_safepoint_ns &&
+    jvm_rss_kb >= 1 && testudo_rss_kb >= 1 &&
+    jvm_os_threads >= 1 && testudo_os_threads >= 1
+  ))
+)
+export fn testudo_gc_verify_safepoint_log_telemetry_gate_spec(
+  gc_log_bytes: i64,
+  safepoint_events: i64,
+  max_at_safepoint_ns: i64,
+  max_safepoint_total_ns: i64,
+  jvm_rss_kb: i64,
+  testudo_rss_kb: i64,
+  jvm_os_threads: i64,
+  testudo_os_threads: i64
+) -> i64 {
+  if (gc_log_bytes < 1 || safepoint_events < 1) {
+    return ERR_GC_SAFEPOINT_LOG_EMPTY;
+  }
+  if (max_at_safepoint_ns < 0 || max_safepoint_total_ns < 1 ||
+      max_safepoint_total_ns < max_at_safepoint_ns) {
+    return ERR_GC_SAFEPOINT_DURATION_INVALID;
+  }
+  if (jvm_rss_kb < 1 || testudo_rss_kb < 1 || jvm_os_threads < 1 || testudo_os_threads < 1) {
+    return ERR_GC_PROC_STATUS_INVALID;
+  }
+  return ORACLE_GC_GATE_PASS;
+}
+
+@pure
+@requires(
+  gc_log_bytes >= -1000 && gc_log_bytes <= 10000000000 &&
+  safepoint_events >= -1000 && safepoint_events <= 1000000000 &&
+  max_at_safepoint_ns >= -1000 && max_at_safepoint_ns <= 1000000000000 &&
+  max_safepoint_total_ns >= -1000 && max_safepoint_total_ns <= 1000000000000 &&
+  jvm_rss_kb >= -1000 && jvm_rss_kb <= 1000000000 &&
+  testudo_rss_kb >= -1000 && testudo_rss_kb <= 1000000000 &&
+  jvm_os_threads >= -1000 && jvm_os_threads <= 1000000 &&
+  testudo_os_threads >= -1000 && testudo_os_threads <= 1000000
+)
+@ensures(
+  (result == ORACLE_GC_GATE_PASS ||
+   result == ERR_GC_SAFEPOINT_LOG_EMPTY ||
+   result == ERR_GC_SAFEPOINT_DURATION_INVALID ||
+   result == ERR_GC_PROC_STATUS_INVALID) &&
+  (result != ORACLE_GC_GATE_PASS || (
+    gc_log_bytes >= 1 && safepoint_events >= 1 &&
+    max_at_safepoint_ns >= 0 && max_safepoint_total_ns >= 1 &&
+    max_safepoint_total_ns >= max_at_safepoint_ns &&
+    jvm_rss_kb >= 1 && testudo_rss_kb >= 1 &&
+    jvm_os_threads >= 1 && testudo_os_threads >= 1
+  ))
+)
+@equiv(testudo_gc_verify_safepoint_log_telemetry_gate_spec)
+export fn testudo_gc_verify_safepoint_log_telemetry_gate(
+  gc_log_bytes: i64,
+  safepoint_events: i64,
+  max_at_safepoint_ns: i64,
+  max_safepoint_total_ns: i64,
+  jvm_rss_kb: i64,
+  testudo_rss_kb: i64,
+  jvm_os_threads: i64,
+  testudo_os_threads: i64
+) -> i64 {
+  let log_ok: bool = (gc_log_bytes >= 1) && (safepoint_events >= 1);
+  if (!log_ok) {
+    return ERR_GC_SAFEPOINT_LOG_EMPTY;
+  }
+  let dur_ok: bool = (max_at_safepoint_ns >= 0) &&
+                     (max_safepoint_total_ns >= 1) &&
+                     (max_safepoint_total_ns >= max_at_safepoint_ns);
+  if (!dur_ok) {
+    return ERR_GC_SAFEPOINT_DURATION_INVALID;
+  }
+  let proc_ok: bool = (jvm_rss_kb >= 1) &&
+                      (testudo_rss_kb >= 1) &&
+                      (jvm_os_threads >= 1) &&
+                      (testudo_os_threads >= 1);
+  if (!proc_ok) {
+    return ERR_GC_PROC_STATUS_INVALID;
+  }
+  return ORACLE_GC_GATE_PASS;
+}
+
+// ------------------------------------------------------------------------------
+// 3. RSS, OS Threads, Context-Switch & p99 Breaking-Point Advantage Gate (@equiv)
+// ------------------------------------------------------------------------------
+@pure
+@requires(
+  jvm_rss_kb >= -1000 && jvm_rss_kb <= 1000000000 &&
+  testudo_rss_kb >= -1000 && testudo_rss_kb <= 1000000000 &&
+  jvm_os_threads >= -1000 && jvm_os_threads <= 1000000 &&
+  testudo_os_threads >= -1000 && testudo_os_threads <= 1000000 &&
+  jvm_ctxt_switches >= -1000 && jvm_ctxt_switches <= 10000000000 &&
+  testudo_ctxt_switches >= -1000 && testudo_ctxt_switches <= 10000000000 &&
+  jvm_p99_ns >= -1000 && jvm_p99_ns <= 1000000000000 &&
+  testudo_p99_ns >= -1000 && testudo_p99_ns <= 1000000000000
+)
+@ensures(
+  (result == 10 || result == 5 || result == 2 || result == 1 ||
+   result == ERR_GC_RSS_REGRESSION ||
+   result == ERR_GC_THREAD_COUNT_REGRESSION ||
+   result == ERR_GC_CTXT_SWITCH_REGRESSION ||
+   result == ERR_GC_TAIL_P99_REGRESSION) &&
+  (result < 1 || (
+    testudo_rss_kb >= 1 && jvm_rss_kb > testudo_rss_kb &&
+    testudo_os_threads >= 1 && jvm_os_threads > testudo_os_threads &&
+    testudo_ctxt_switches >= 0 && jvm_ctxt_switches > testudo_ctxt_switches &&
+    testudo_p99_ns >= 1 && jvm_p99_ns >= testudo_p99_ns
+  ))
+)
+export fn testudo_gc_evaluate_breaking_point_advantage_gate_spec(
+  jvm_rss_kb: i64,
+  testudo_rss_kb: i64,
+  jvm_os_threads: i64,
+  testudo_os_threads: i64,
+  jvm_ctxt_switches: i64,
+  testudo_ctxt_switches: i64,
+  jvm_p99_ns: i64,
+  testudo_p99_ns: i64
+) -> i64 {
+  if (testudo_rss_kb < 1 || jvm_rss_kb <= testudo_rss_kb) {
+    return ERR_GC_RSS_REGRESSION;
+  }
+  if (testudo_os_threads < 1 || jvm_os_threads <= testudo_os_threads) {
+    return ERR_GC_THREAD_COUNT_REGRESSION;
+  }
+  if (testudo_ctxt_switches < 0 || jvm_ctxt_switches <= testudo_ctxt_switches) {
+    return ERR_GC_CTXT_SWITCH_REGRESSION;
+  }
+  if (testudo_p99_ns < 1 || jvm_p99_ns < testudo_p99_ns) {
+    return ERR_GC_TAIL_P99_REGRESSION;
+  }
+  if (jvm_rss_kb >= (testudo_rss_kb * 10)) {
+    return 10;
+  }
+  if (jvm_rss_kb >= (testudo_rss_kb * 5)) {
+    return 5;
+  }
+  if (jvm_rss_kb >= (testudo_rss_kb * 2)) {
+    return 2;
+  }
+  return 1;
+}
+
+@pure
+@requires(
+  jvm_rss_kb >= -1000 && jvm_rss_kb <= 1000000000 &&
+  testudo_rss_kb >= -1000 && testudo_rss_kb <= 1000000000 &&
+  jvm_os_threads >= -1000 && jvm_os_threads <= 1000000 &&
+  testudo_os_threads >= -1000 && testudo_os_threads <= 1000000 &&
+  jvm_ctxt_switches >= -1000 && jvm_ctxt_switches <= 10000000000 &&
+  testudo_ctxt_switches >= -1000 && testudo_ctxt_switches <= 10000000000 &&
+  jvm_p99_ns >= -1000 && jvm_p99_ns <= 1000000000000 &&
+  testudo_p99_ns >= -1000 && testudo_p99_ns <= 1000000000000
+)
+@ensures(
+  (result == 10 || result == 5 || result == 2 || result == 1 ||
+   result == ERR_GC_RSS_REGRESSION ||
+   result == ERR_GC_THREAD_COUNT_REGRESSION ||
+   result == ERR_GC_CTXT_SWITCH_REGRESSION ||
+   result == ERR_GC_TAIL_P99_REGRESSION) &&
+  (result < 1 || (
+    testudo_rss_kb >= 1 && jvm_rss_kb > testudo_rss_kb &&
+    testudo_os_threads >= 1 && jvm_os_threads > testudo_os_threads &&
+    testudo_ctxt_switches >= 0 && jvm_ctxt_switches > testudo_ctxt_switches &&
+    testudo_p99_ns >= 1 && jvm_p99_ns >= testudo_p99_ns
+  ))
+)
+@equiv(testudo_gc_evaluate_breaking_point_advantage_gate_spec)
+export fn testudo_gc_evaluate_breaking_point_advantage_gate(
+  jvm_rss_kb: i64,
+  testudo_rss_kb: i64,
+  jvm_os_threads: i64,
+  testudo_os_threads: i64,
+  jvm_ctxt_switches: i64,
+  testudo_ctxt_switches: i64,
+  jvm_p99_ns: i64,
+  testudo_p99_ns: i64
+) -> i64 {
+  let rss_ok: bool = (testudo_rss_kb >= 1) && (jvm_rss_kb > testudo_rss_kb);
+  if (!rss_ok) {
+    return ERR_GC_RSS_REGRESSION;
+  }
+  let thr_ok: bool = (testudo_os_threads >= 1) && (jvm_os_threads > testudo_os_threads);
+  if (!thr_ok) {
+    return ERR_GC_THREAD_COUNT_REGRESSION;
+  }
+  let cs_ok: bool = (testudo_ctxt_switches >= 0) && (jvm_ctxt_switches > testudo_ctxt_switches);
+  if (!cs_ok) {
+    return ERR_GC_CTXT_SWITCH_REGRESSION;
+  }
+  let p99_ok: bool = (testudo_p99_ns >= 1) && (jvm_p99_ns >= testudo_p99_ns);
+  if (!p99_ok) {
+    return ERR_GC_TAIL_P99_REGRESSION;
+  }
+  let rss_10x: bool = jvm_rss_kb >= (testudo_rss_kb * 10);
+  if (rss_10x) {
+    return 10;
+  }
+  let rss_5x: bool = jvm_rss_kb >= (testudo_rss_kb * 5);
+  if (rss_5x) {
+    return 5;
+  }
+  let rss_2x: bool = jvm_rss_kb >= (testudo_rss_kb * 2);
+  if (rss_2x) {
+    return 2;
+  }
+  return 1;
+}

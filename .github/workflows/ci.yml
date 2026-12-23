@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  linux-build-and-oracles:
+    name: Linux C++20 Build & ASan+UBSan Mutant Oracles
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Install build and JDK dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends g++ libssl-dev pkg-config openjdk-21-jdk-headless
+
+      - name: Static syntax & warning-as-error lint
+        run: make lint
+
+      - name: Build native C++20 binary & verify zero Go runtime symbols
+        run: |
+          make build
+          ./bin/testudo-jmx --version
+          if nm -D ./bin/testudo-jmx 2>/dev/null | grep -q 'runtime\.goexit'; then
+            echo "ERROR: Unexpected Go runtime symbol found"
+            exit 1
+          fi
+
+      - name: Run all 4 ASan+UBSan and -O3 differential mutant oracles (20/20 mutants)
+        run: make test
+
+  macos-build:
+    name: macOS arm64 C++20 Build & Smoke Test
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Install OpenSSL 3 via Homebrew
+        run: brew install openssl@3
+
+      - name: Build & verify native binary on Apple Silicon
+        run: |
+          make build CXX=clang++
+          ./bin/testudo-jmx --version
+          ./bin/testudo-jmx --help
+          ./bin/testudo-jmx --bench-jmh-json | head -c 400

@@ -1,0 +1,132 @@
+module testudo_jmx_binary_execution_kernel;
+
+// @doc_ref: DOC-115 | @work_order: AL-DEV-744 | @feature: AL-FEAT-TESTUDO-JMX-BIN
+// Entity: Aventine Labs LLC
+// ==============================================================================
+// TESTUDO-JMX NATIVE SINGLE-BINARY EXECUTION, ASSERTION & KNEE HUNTER KERNEL
+// Formally proves across all 7 lockstep targets (C++20, C11, WASM, Rust, LRAT):
+//   1. testudo_jmx_validate_plan_and_ramp_gate
+//   2. testudo_jmx_eval_response_assertion_gate
+//   3. testudo_jmx_eval_saturation_knee_gate
+// Strict Rule 6: Zero em-dashes and zero en-dashes across all source and comments.
+// ==============================================================================
+
+@pure
+@max_cost(64)
+@requires(
+  vu_count >= -1000000 && vu_count <= 1000000 &&
+  loop_count >= -1000000 && loop_count <= 100000000 &&
+  duration_ms >= -1000000 && duration_ms <= 86400000 &&
+  ramp_rate_vus_per_sec >= -1000000 && ramp_rate_vus_per_sec <= 1000000 &&
+  keepalive_mode >= -100 && keepalive_mode <= 100
+)
+@ensures(
+  result == 1 ||
+  result == -628001 ||
+  result == -628002 ||
+  result == -628003 ||
+  result == -628004
+)
+@verify(testudo_jmx_validate_plan_and_ramp_gate(100, 1, 0, 0, 1) == 1)
+@verify(testudo_jmx_validate_plan_and_ramp_gate(0, 1, 1000, 0, 0) == -628001)
+@verify(testudo_jmx_validate_plan_and_ramp_gate(16, 0, 0, 0, 0) == -628002)
+@verify(testudo_jmx_validate_plan_and_ramp_gate(16, 1, 0, -5, 0) == -628003)
+@verify(testudo_jmx_validate_plan_and_ramp_gate(16, 1, 0, 0, 9) == -628004)
+export fn testudo_jmx_validate_plan_and_ramp_gate(
+  vu_count: i64,
+  loop_count: i64,
+  duration_ms: i64,
+  ramp_rate_vus_per_sec: i64,
+  keepalive_mode: i64
+) -> i64 {
+  let max_vus: i64 = 100000;
+  if vu_count < 1 || vu_count > max_vus {
+    return -628001;
+  }
+  if loop_count < 1 && duration_ms < 1 {
+    return -628002;
+  }
+  if ramp_rate_vus_per_sec < 0 {
+    return -628003;
+  }
+  if keepalive_mode < 0 || keepalive_mode > 2 {
+    return -628004;
+  }
+  return 1;
+}
+
+@pure
+@max_cost(64)
+@requires(
+  http_status >= 0 && http_status <= 1000 &&
+  pattern_matched >= 0 && pattern_matched <= 1 &&
+  negate_flag >= 0 && negate_flag <= 1 &&
+  assume_success >= 0 && assume_success <= 1 &&
+  checks_status_code >= 0 && checks_status_code <= 1
+)
+@ensures(result == 1 || result == -628005)
+@verify(testudo_jmx_eval_response_assertion_gate(200, 1, 0, 0, 1) == 1)
+@verify(testudo_jmx_eval_response_assertion_gate(200, 0, 1, 0, 0) == 1)
+@verify(testudo_jmx_eval_response_assertion_gate(200, 1, 1, 0, 0) == -628005)
+@verify(testudo_jmx_eval_response_assertion_gate(500, 1, 0, 0, 0) == -628005)
+@verify(testudo_jmx_eval_response_assertion_gate(500, 1, 0, 1, 0) == 1)
+export fn testudo_jmx_eval_response_assertion_gate(
+  http_status: i64,
+  pattern_matched: i64,
+  negate_flag: i64,
+  assume_success: i64,
+  checks_status_code: i64
+) -> i64 {
+  if assume_success == 0 && checks_status_code == 0 && (http_status < 200 || http_status > 399) {
+    return -628005;
+  }
+  if negate_flag == 1 && pattern_matched == 1 {
+    return -628005;
+  }
+  if negate_flag == 1 {
+    return 1;
+  }
+  if pattern_matched == 0 {
+    return -628005;
+  }
+  return 1;
+}
+
+@pure
+@max_cost(64)
+@requires(
+  total_reqs >= -1000000 && total_reqs <= 1000000000 &&
+  failed_reqs >= -1000000 && failed_reqs <= 1000000000 &&
+  baseline_p50_us >= -1000000 && baseline_p50_us <= 1000000000 &&
+  current_p99_us >= -1000000 && current_p99_us <= 1000000000
+)
+@ensures(result == 1 || result == 2 || result == -628006)
+@verify(testudo_jmx_eval_saturation_knee_gate(1000, 0, 500, 1200) == 1)
+@verify(testudo_jmx_eval_saturation_knee_gate(1000, 0, 500, 2200) == 2)
+@verify(testudo_jmx_eval_saturation_knee_gate(1000, 60, 500, 900) == 2)
+@verify(testudo_jmx_eval_saturation_knee_gate(0, 0, 500, 900) == -628006)
+export fn testudo_jmx_eval_saturation_knee_gate(
+  total_reqs: i64,
+  failed_reqs: i64,
+  baseline_p50_us: i64,
+  current_p99_us: i64
+) -> i64 {
+  let p99_knee_threshold_us: i64 = baseline_p50_us << 2;
+  let failed_times_16: i64 = failed_reqs << 4;
+  let failed_times_4: i64 = failed_reqs << 2;
+  let failed_times_20: i64 = failed_times_16 + failed_times_4;
+
+  if total_reqs < 1 || failed_reqs < 0 || failed_reqs > total_reqs {
+    return -628006;
+  }
+  if baseline_p50_us < 1 || current_p99_us < 1 {
+    return -628006;
+  }
+  if current_p99_us >= p99_knee_threshold_us {
+    return 2;
+  }
+  if failed_times_20 >= total_reqs {
+    return 2;
+  }
+  return 1;
+}

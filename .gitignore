@@ -1,0 +1,18 @@
+# Binaries & Build Outputs
+/bin/testudo-jmx
+/bin/testudo-jmx.exe
+/bin/platforms/
+/dist/
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+
+# Test artifacts
+*.test
+*.out
+*.prof
+*.jtl
+report/
+tmp/

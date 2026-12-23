@@ -1,0 +1,166 @@
+// @doc_ref: SPEC-TESTUDO-CAPACITY-LENS-19 | @work_order: AL-DEV-602
+// ==============================================================================
+// TESTUDO V2.0 CAPACITY LENS, LITTLE'S LAW INTEGRAL & USL AUTOPILOT KERNEL
+// Implements formal safety invariants for AL-ASK-000104 (AL-DEV-250..253):
+//   1. Continuous-Time Little's Law Concurrency Integral (milli-VUs)
+//   2. Load Generator Self-Instrumentation & Open-Loop Lag Invalidation Gate
+//   3. 4-Stage Model-First Gunther USL / Kingman Saturation Autopilot Gate
+// Strict Rule 6: Zero em-dashes and zero en-dashes across all code and text.
+// ==============================================================================
+
+module testudo_capacity_lens_monoid_autopilot_kernel;
+
+@align(64)
+struct TestudoCapacityLensState64 {
+  merged_windows_u64: u64,
+  total_ok_samples_u64: u64,
+  total_fail_samples_u64: u64,
+  littles_law_milli_vus_u64: u64,
+  predicted_n_star_vus_u64: u64,
+  autopilot_stage_u64: u64,
+  last_generator_verdict_i64: i64,
+  last_autopilot_verdict_i64: i64
+}
+
+// ------------------------------------------------------------------------------
+// 1. Continuous-Time Little's Law Concurrency Integral (milli-VUs)
+//    N_active = (1 / W) * integral_t0^t1 I(t) dt = inflight_request_us / W
+//    -9991: Invalid negative inflight integral or non-positive window duration
+//     >= 0: Exact mean active concurrency in milli-VUs clamped to max_vus_cap
+// ------------------------------------------------------------------------------
+@pure
+@requires(inflight_request_us >= -1000 && inflight_request_us <= 1000000000000000 && window_duration_us >= -1000 && window_duration_us <= 1000000000000 && max_vus_cap >= 1 && max_vus_cap <= 100000000)
+@ensures((result == -9991 || (result >= 0 && result <= max_vus_cap * 1000)) && (result != -9991 || (inflight_request_us < 0 || window_duration_us <= 0)))
+export fn testudo_eval_littles_law_concurrency_milli_spec(
+  inflight_request_us: i64,
+  window_duration_us: i64,
+  max_vus_cap: i64
+) -> i64 {
+  if (inflight_request_us < 0 || window_duration_us <= 0) {
+    return -9991;
+  }
+  let raw_milli: i64 = (inflight_request_us * 1000) / window_duration_us;
+  let cap_milli: i64 = max_vus_cap * 1000;
+  if (raw_milli > cap_milli) {
+    return cap_milli;
+  }
+  return raw_milli;
+}
+
+@pure
+@requires(inflight_request_us >= -1000 && inflight_request_us <= 1000000000000000 && window_duration_us >= -1000 && window_duration_us <= 1000000000000 && max_vus_cap >= 1 && max_vus_cap <= 100000000)
+@ensures((result == -9991 || (result >= 0 && result <= max_vus_cap * 1000)) && (result != -9991 || (inflight_request_us < 0 || window_duration_us <= 0)))
+@equiv(testudo_eval_littles_law_concurrency_milli_spec)
+export fn testudo_eval_littles_law_concurrency_milli(
+  inflight_request_us: i64,
+  window_duration_us: i64,
+  max_vus_cap: i64
+) -> i64 {
+  if (window_duration_us <= 0) {
+    return -9991;
+  }
+  if (inflight_request_us < 0) {
+    return -9991;
+  }
+  let cap_milli: i64 = max_vus_cap * 1000;
+  let computed: i64 = (inflight_request_us * 1000) / window_duration_us;
+  if (computed >= cap_milli) {
+    return cap_milli;
+  }
+  return computed;
+}
+
+// ------------------------------------------------------------------------------
+// 2. Load Generator Self-Instrumentation & Open-Loop Lag Invalidation Gate
+//    Invalidates knee claims whenever generator CPU > 85.00% (8500 bps),
+//    open-loop schedule lag > 5.00% (500 bps), or ring buffer drops > 0.
+//    -9992: Generator saturated or coordinated-omission lag detected
+//        1: Generator healthy; SUT measurement valid
+// ------------------------------------------------------------------------------
+@pure
+@requires(cpu_pct_bps >= 0 && cpu_pct_bps <= 10000 && schedule_lag_bps >= 0 && schedule_lag_bps <= 100000 && dropped_samples >= 0 && dropped_samples <= 1000000000)
+@ensures((result == 1 || result == -9992) && (result != 1 || (cpu_pct_bps <= 8500 && schedule_lag_bps <= 500 && dropped_samples == 0)))
+export fn testudo_eval_generator_health_gate_spec(
+  cpu_pct_bps: i64,
+  schedule_lag_bps: i64,
+  dropped_samples: i64
+) -> i64 {
+  if (cpu_pct_bps > 8500 || schedule_lag_bps > 500 || dropped_samples > 0) {
+    return -9992;
+  }
+  return 1;
+}
+
+@pure
+@requires(cpu_pct_bps >= 0 && cpu_pct_bps <= 10000 && schedule_lag_bps >= 0 && schedule_lag_bps <= 100000 && dropped_samples >= 0 && dropped_samples <= 1000000000)
+@ensures((result == 1 || result == -9992) && (result != 1 || (cpu_pct_bps <= 8500 && schedule_lag_bps <= 500 && dropped_samples == 0)))
+@equiv(testudo_eval_generator_health_gate_spec)
+export fn testudo_eval_generator_health_gate(
+  cpu_pct_bps: i64,
+  schedule_lag_bps: i64,
+  dropped_samples: i64
+) -> i64 {
+  if (dropped_samples != 0) {
+    return -9992;
+  }
+  if (cpu_pct_bps > 8500) {
+    return -9992;
+  }
+  if (schedule_lag_bps > 500) {
+    return -9992;
+  }
+  return 1;
+}
+
+// ------------------------------------------------------------------------------
+// 3. 4-Stage Model-First USL & Kingman Saturation Autopilot Gate
+//    Stages: 1=DemandD0, 2=USL3PointProbe, 3=KneeBracket, 4=KingmanBurst
+//    -9990: Invalid autopilot stage outside [1..4]
+//    -9994: Tail latency SLO breached under load or Kingman burst (early halt)
+//    -9993: Retrograde coherency thrashing (>5% RPS drop at higher concurrency)
+//        1: Safe to advance or converge on analytical N*
+// ------------------------------------------------------------------------------
+@pure
+@requires(stage_code >= 0 && stage_code <= 10 && measured_rps >= 0 && measured_rps <= 1000000000 && prev_rps >= 0 && prev_rps <= 1000000000 && slo_p99_breached >= 0 && slo_p99_breached <= 1)
+@ensures((result == 1 || result == -9990 || result == -9993 || result == -9994) && (result != 1 || (stage_code >= 1 && stage_code <= 4 && slo_p99_breached == 0 && (stage_code < 2 || prev_rps == 0 || measured_rps * 100 >= prev_rps * 95))))
+export fn testudo_eval_usl_autopilot_stage_gate_spec(
+  stage_code: i64,
+  measured_rps: i64,
+  prev_rps: i64,
+  slo_p99_breached: i64
+) -> i64 {
+  if (stage_code < 1 || stage_code > 4) {
+    return -9990;
+  }
+  if (slo_p99_breached != 0) {
+    return -9994;
+  }
+  if (stage_code >= 2 && prev_rps > 0 && (measured_rps * 100) < (prev_rps * 95)) {
+    return -9993;
+  }
+  return 1;
+}
+
+@pure
+@requires(stage_code >= 0 && stage_code <= 10 && measured_rps >= 0 && measured_rps <= 1000000000 && prev_rps >= 0 && prev_rps <= 1000000000 && slo_p99_breached >= 0 && slo_p99_breached <= 1)
+@ensures((result == 1 || result == -9990 || result == -9993 || result == -9994) && (result != 1 || (stage_code >= 1 && stage_code <= 4 && slo_p99_breached == 0 && (stage_code < 2 || prev_rps == 0 || measured_rps * 100 >= prev_rps * 95))))
+@equiv(testudo_eval_usl_autopilot_stage_gate_spec)
+export fn testudo_eval_usl_autopilot_stage_gate(
+  stage_code: i64,
+  measured_rps: i64,
+  prev_rps: i64,
+  slo_p99_breached: i64
+) -> i64 {
+  if (stage_code == 0 || stage_code > 4) {
+    return -9990;
+  }
+  if (slo_p99_breached == 1) {
+    return -9994;
+  }
+  if (stage_code >= 2 && prev_rps > 0) {
+    if ((measured_rps * 100) < (prev_rps * 95)) {
+      return -9993;
+    }
+  }
+  return 1;
+}

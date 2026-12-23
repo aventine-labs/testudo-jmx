@@ -1,0 +1,259 @@
+// @doc_ref: CAP-JMETER-COMPONENT-STRESS | @work_order: AL-DEV-238
+// ==============================================================================
+// TESTUDO-JMX APACHE JMETER BATCHTESTLOCAL COMPONENT & THREADGROUP STRESS GATE
+// File: packages/testudo-jmx/src/aegis/testudo_jmeter_component_stress_gate_kernel.aeg
+//
+// Formally proves with Z3 (100% UNSAT, _spec + @equiv pairs):
+//   1. tjmx_verify_batchtest_component_equivalence_gate(_spec):
+//      - samplers_expected >= 1 && samplers_executed == samplers_expected (-9650)
+//      - regex_ok == regex_expected && boundary_ok == boundary_expected &&
+//        json_ok == json_expected (-9651)
+//      - assertions_failed == 0 && http_errors == 0 (-9652)
+//      - else 1
+//   2. tjmx_verify_threadgroup_stress_gate(_spec):
+//      - vu_target >= 100 && vu_target <= 100000 && vu_completed == vu_target (-9653)
+//      - dropped_iterations == 0 && gc_safepoint_stalls == 0 (-9654)
+//      - p50_ns > 0 && p50_ns <= p95_ns && p95_ns <= p99_ns &&
+//        p99_ns <= p9999_ns (-9655)
+//      - else 1
+//
+// Strict Rule 6: Zero em-dashes and zero en-dashes across all source and comments.
+// ==============================================================================
+
+module testudo_jmeter_component_stress_gate_kernel;
+
+const ORACLE_TJMX_GATE_PASS: i64 = 1;
+
+const ERR_TJMX_SAMPLER_COUNT_MISMATCH: i64 = -9650;
+const ERR_TJMX_EXTRACTOR_EQUIVALENCE_MISMATCH: i64 = -9651;
+const ERR_TJMX_ASSERTION_OR_HTTP_ERROR: i64 = -9652;
+const ERR_TJMX_VU_THREADGROUP_INCOMPLETE: i64 = -9653;
+const ERR_TJMX_DROPPED_ITER_OR_GC_STALL: i64 = -9654;
+const ERR_TJMX_QUANTILE_ORDER_INVALID: i64 = -9655;
+
+@align(64)
+struct TjmxComponentStressAuditFrame64 {
+  magic_u32: u32,
+  schema_ver_u32: u32,
+  component_verdict_i64: i64,
+  stress_verdict_i64: i64,
+  samplers_executed_u64: u64,
+  vu_completed_u64: u64,
+  p50_ns_u64: u64,
+  p99_ns_u64: u64,
+  jtl_sha256_lo64: u64
+}
+
+// ------------------------------------------------------------------------------
+// 1. Apache JMeter BatchTestLocal Component Equivalence Gate (@equiv Proven)
+// ------------------------------------------------------------------------------
+@pure
+@requires(
+  samplers_expected >= -1000000000 && samplers_expected <= 1000000000 &&
+  samplers_executed >= -1000000000 && samplers_executed <= 1000000000 &&
+  regex_expected >= -1000000000 && regex_expected <= 1000000000 &&
+  regex_ok >= -1000000000 && regex_ok <= 1000000000 &&
+  boundary_expected >= -1000000000 && boundary_expected <= 1000000000 &&
+  boundary_ok >= -1000000000 && boundary_ok <= 1000000000 &&
+  json_expected >= -1000000000 && json_expected <= 1000000000 &&
+  json_ok >= -1000000000 && json_ok <= 1000000000 &&
+  assertions_failed >= -1000000000 && assertions_failed <= 1000000000 &&
+  http_errors >= -1000000000 && http_errors <= 1000000000
+)
+@ensures(
+  (result == ORACLE_TJMX_GATE_PASS ||
+   result == ERR_TJMX_SAMPLER_COUNT_MISMATCH ||
+   result == ERR_TJMX_EXTRACTOR_EQUIVALENCE_MISMATCH ||
+   result == ERR_TJMX_ASSERTION_OR_HTTP_ERROR) &&
+  (result != ORACLE_TJMX_GATE_PASS || (
+    samplers_expected >= 1 && samplers_executed == samplers_expected &&
+    regex_ok == regex_expected && boundary_ok == boundary_expected && json_ok == json_expected &&
+    assertions_failed == 0 && http_errors == 0
+  ))
+)
+export fn tjmx_verify_batchtest_component_equivalence_gate_spec(
+  samplers_expected: i64,
+  samplers_executed: i64,
+  regex_expected: i64,
+  regex_ok: i64,
+  boundary_expected: i64,
+  boundary_ok: i64,
+  json_expected: i64,
+  json_ok: i64,
+  assertions_failed: i64,
+  http_errors: i64
+) -> i64 {
+  if (samplers_expected < 1 || samplers_executed != samplers_expected) {
+    return ERR_TJMX_SAMPLER_COUNT_MISMATCH;
+  }
+  if (regex_ok != regex_expected || boundary_ok != boundary_expected || json_ok != json_expected) {
+    return ERR_TJMX_EXTRACTOR_EQUIVALENCE_MISMATCH;
+  }
+  if (assertions_failed != 0 || http_errors != 0) {
+    return ERR_TJMX_ASSERTION_OR_HTTP_ERROR;
+  }
+  return ORACLE_TJMX_GATE_PASS;
+}
+
+@pure
+@requires(
+  samplers_expected >= -1000000000 && samplers_expected <= 1000000000 &&
+  samplers_executed >= -1000000000 && samplers_executed <= 1000000000 &&
+  regex_expected >= -1000000000 && regex_expected <= 1000000000 &&
+  regex_ok >= -1000000000 && regex_ok <= 1000000000 &&
+  boundary_expected >= -1000000000 && boundary_expected <= 1000000000 &&
+  boundary_ok >= -1000000000 && boundary_ok <= 1000000000 &&
+  json_expected >= -1000000000 && json_expected <= 1000000000 &&
+  json_ok >= -1000000000 && json_ok <= 1000000000 &&
+  assertions_failed >= -1000000000 && assertions_failed <= 1000000000 &&
+  http_errors >= -1000000000 && http_errors <= 1000000000
+)
+@ensures(
+  (result == ORACLE_TJMX_GATE_PASS ||
+   result == ERR_TJMX_SAMPLER_COUNT_MISMATCH ||
+   result == ERR_TJMX_EXTRACTOR_EQUIVALENCE_MISMATCH ||
+   result == ERR_TJMX_ASSERTION_OR_HTTP_ERROR) &&
+  (result != ORACLE_TJMX_GATE_PASS || (
+    samplers_expected >= 1 && samplers_executed == samplers_expected &&
+    regex_ok == regex_expected && boundary_ok == boundary_expected && json_ok == json_expected &&
+    assertions_failed == 0 && http_errors == 0
+  ))
+)
+@equiv(tjmx_verify_batchtest_component_equivalence_gate_spec)
+export fn tjmx_verify_batchtest_component_equivalence_gate(
+  samplers_expected: i64,
+  samplers_executed: i64,
+  regex_expected: i64,
+  regex_ok: i64,
+  boundary_expected: i64,
+  boundary_ok: i64,
+  json_expected: i64,
+  json_ok: i64,
+  assertions_failed: i64,
+  http_errors: i64
+) -> i64 {
+  let sampler_conservation_ok: bool = (samplers_expected >= 1) &&
+                                      (samplers_executed == samplers_expected);
+  if (!sampler_conservation_ok) {
+    return ERR_TJMX_SAMPLER_COUNT_MISMATCH;
+  }
+
+  let extractors_ok: bool = (regex_ok == regex_expected) &&
+                            (boundary_ok == boundary_expected) &&
+                            (json_ok == json_expected);
+  if (!extractors_ok) {
+    return ERR_TJMX_EXTRACTOR_EQUIVALENCE_MISMATCH;
+  }
+
+  let assertions_and_http_clean: bool = (assertions_failed == 0) &&
+                                        (http_errors == 0);
+  if (!assertions_and_http_clean) {
+    return ERR_TJMX_ASSERTION_OR_HTTP_ERROR;
+  }
+
+  return ORACLE_TJMX_GATE_PASS;
+}
+
+// ------------------------------------------------------------------------------
+// 2. High-Concurrency ThreadGroup Stress Equivalence Gate (@equiv Proven)
+// ------------------------------------------------------------------------------
+@pure
+@requires(
+  vu_target >= -1000000000 && vu_target <= 1000000000 &&
+  vu_completed >= -1000000000 && vu_completed <= 1000000000 &&
+  dropped_iterations >= -1000000000 && dropped_iterations <= 1000000000 &&
+  gc_safepoint_stalls >= -1000000000 && gc_safepoint_stalls <= 1000000000 &&
+  p50_ns >= -1000000000000 && p50_ns <= 1000000000000 &&
+  p95_ns >= -1000000000000 && p95_ns <= 1000000000000 &&
+  p99_ns >= -1000000000000 && p99_ns <= 1000000000000 &&
+  p9999_ns >= -1000000000000 && p9999_ns <= 1000000000000
+)
+@ensures(
+  (result == ORACLE_TJMX_GATE_PASS ||
+   result == ERR_TJMX_VU_THREADGROUP_INCOMPLETE ||
+   result == ERR_TJMX_DROPPED_ITER_OR_GC_STALL ||
+   result == ERR_TJMX_QUANTILE_ORDER_INVALID) &&
+  (result != ORACLE_TJMX_GATE_PASS || (
+    vu_target >= 100 && vu_target <= 100000 && vu_completed == vu_target &&
+    dropped_iterations == 0 && gc_safepoint_stalls == 0 &&
+    p50_ns > 0 && p50_ns <= p95_ns && p95_ns <= p99_ns && p99_ns <= p9999_ns
+  ))
+)
+export fn tjmx_verify_threadgroup_stress_gate_spec(
+  vu_target: i64,
+  vu_completed: i64,
+  dropped_iterations: i64,
+  gc_safepoint_stalls: i64,
+  p50_ns: i64,
+  p95_ns: i64,
+  p99_ns: i64,
+  p9999_ns: i64
+) -> i64 {
+  if (vu_target < 100 || vu_target > 100000 || vu_completed != vu_target) {
+    return ERR_TJMX_VU_THREADGROUP_INCOMPLETE;
+  }
+  if (dropped_iterations != 0 || gc_safepoint_stalls != 0) {
+    return ERR_TJMX_DROPPED_ITER_OR_GC_STALL;
+  }
+  if (p50_ns <= 0 || p50_ns > p95_ns || p95_ns > p99_ns || p99_ns > p9999_ns) {
+    return ERR_TJMX_QUANTILE_ORDER_INVALID;
+  }
+  return ORACLE_TJMX_GATE_PASS;
+}
+
+@pure
+@requires(
+  vu_target >= -1000000000 && vu_target <= 1000000000 &&
+  vu_completed >= -1000000000 && vu_completed <= 1000000000 &&
+  dropped_iterations >= -1000000000 && dropped_iterations <= 1000000000 &&
+  gc_safepoint_stalls >= -1000000000 && gc_safepoint_stalls <= 1000000000 &&
+  p50_ns >= -1000000000000 && p50_ns <= 1000000000000 &&
+  p95_ns >= -1000000000000 && p95_ns <= 1000000000000 &&
+  p99_ns >= -1000000000000 && p99_ns <= 1000000000000 &&
+  p9999_ns >= -1000000000000 && p9999_ns <= 1000000000000
+)
+@ensures(
+  (result == ORACLE_TJMX_GATE_PASS ||
+   result == ERR_TJMX_VU_THREADGROUP_INCOMPLETE ||
+   result == ERR_TJMX_DROPPED_ITER_OR_GC_STALL ||
+   result == ERR_TJMX_QUANTILE_ORDER_INVALID) &&
+  (result != ORACLE_TJMX_GATE_PASS || (
+    vu_target >= 100 && vu_target <= 100000 && vu_completed == vu_target &&
+    dropped_iterations == 0 && gc_safepoint_stalls == 0 &&
+    p50_ns > 0 && p50_ns <= p95_ns && p95_ns <= p99_ns && p99_ns <= p9999_ns
+  ))
+)
+@equiv(tjmx_verify_threadgroup_stress_gate_spec)
+export fn tjmx_verify_threadgroup_stress_gate(
+  vu_target: i64,
+  vu_completed: i64,
+  dropped_iterations: i64,
+  gc_safepoint_stalls: i64,
+  p50_ns: i64,
+  p95_ns: i64,
+  p99_ns: i64,
+  p9999_ns: i64
+) -> i64 {
+  let vu_bounds_and_completion_ok: bool = (vu_target >= 100) &&
+                                          (vu_target <= 100000) &&
+                                          (vu_completed == vu_target);
+  if (!vu_bounds_and_completion_ok) {
+    return ERR_TJMX_VU_THREADGROUP_INCOMPLETE;
+  }
+
+  let zero_drops_and_stalls: bool = (dropped_iterations == 0) &&
+                                    (gc_safepoint_stalls == 0);
+  if (!zero_drops_and_stalls) {
+    return ERR_TJMX_DROPPED_ITER_OR_GC_STALL;
+  }
+
+  let quantile_monotone_ok: bool = (p50_ns > 0) &&
+                                   (p50_ns <= p95_ns) &&
+                                   (p95_ns <= p99_ns) &&
+                                   (p99_ns <= p9999_ns);
+  if (!quantile_monotone_ok) {
+    return ERR_TJMX_QUANTILE_ORDER_INVALID;
+  }
+
+  return ORACLE_TJMX_GATE_PASS;
+}

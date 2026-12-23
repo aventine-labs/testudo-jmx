@@ -1,0 +1,45 @@
+{
+  "name": "@aventine/testudo-jmx",
+  "version": "2.0.0",
+  "description": "Free Single-Binary Apache JMeter Native Aegis C++20 Execution Engine and High-Concurrency Load Runner",
+  "author": "Aventine Labs LLC <engineering@aventinelabs.com>",
+  "license": "Apache-2.0",
+  "homepage": "https://aventinelabs.com",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/aventine-labs/testudo-jmx.git"
+  },
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "bin": {
+    "testudo-jmx": "bin/testudo-jmx.js"
+  },
+  "files": [
+    "bin/",
+    "dist/",
+    "assets/",
+    "LICENSE",
+    "README.md"
+  ],
+  "scripts": {
+    "build:native": "make build",
+    "build:ts": "tsc",
+    "build": "make build && npm run build:ts",
+    "test:native": "make test",
+    "test:node": "npm run build:ts && node test/cli_runner.test.js",
+    "test": "make test && npm run test:node",
+    "lint": "make lint",
+    "clean": "make clean"
+  },
+  "keywords": [
+    "jmeter",
+    "load-testing",
+    "performance",
+    "concurrency",
+    "jmx",
+    "testudo",
+    "aegis",
+    "prometheus",
+    "grafana"
+  ]
+}
