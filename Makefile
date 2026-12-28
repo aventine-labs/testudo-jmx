@@ -28,11 +28,11 @@ endif
 
 BINARY_NAME=bin/testudo-jmx
 PLATFORM_BIN=bin/platforms/testudo-jmx-linux-amd64
-ORACLE_BIN=bin/testudo-jmx-arch30-oracle
-JMH_ORACLE_BIN=bin/testudo-jmh-arch30-oracle
-GC_ORACLE_BIN=bin/testudo-gc-safepoint-arch30-oracle
-PORT_ORACLE_BIN=bin/testudo-binary-port-arch30-oracle
-PORT_ORACLE_O3_BIN=bin/testudo-binary-port-arch30-oracle-o3
+ORACLE_BIN=build/testudo-jmx-arch30-oracle
+JMH_ORACLE_BIN=build/testudo-jmh-arch30-oracle
+GC_ORACLE_BIN=build/testudo-gc-safepoint-arch30-oracle
+PORT_ORACLE_BIN=build/testudo-binary-port-arch30-oracle
+PORT_ORACLE_O3_BIN=build/testudo-binary-port-arch30-oracle-o3
 JMH_JAVA_DIR=bin/jmh-equiv
 GC_JAVA_DIR=bin/gc-equiv
 CXX ?= g++
@@ -77,7 +77,7 @@ build: $(BINARY_NAME)
 cross-compile: build
 
 build-oracle: build
-	@mkdir -p bin
+	@mkdir -p build
 	$(CXX) $(CXXFLAGS) test/testudo_jmx_arch30_oracle.cpp -o $(ORACLE_BIN) $(AEGIS_OPENSSL3_LDFLAGS) -lcrypto -lpthread
 	$(CXX) $(CXXFLAGS) test/testudo_jmh_arch30_oracle.cpp -o $(JMH_ORACLE_BIN) $(AEGIS_OPENSSL3_LDFLAGS) -lcrypto -lpthread
 	$(CXX) $(CXXFLAGS) test/testudo_gc_safepoint_arch30_oracle.cpp -o $(GC_ORACLE_BIN) $(AEGIS_OPENSSL3_LDFLAGS) -lcrypto -lpthread
