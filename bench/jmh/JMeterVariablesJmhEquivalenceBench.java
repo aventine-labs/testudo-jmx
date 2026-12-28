@@ -241,9 +241,15 @@ public final class JMeterVariablesJmhEquivalenceBench {
         public long blackholeChecksum;
     }
 
+    @SuppressWarnings("deprecation")
+    private static long currentThreadId() {
+        return Thread.currentThread().getId();
+    }
+
     private static com.sun.management.ThreadMXBean getSunThreadMxBean() {
         java.lang.management.ThreadMXBean base = ManagementFactory.getThreadMXBean();
-        if (base instanceof com.sun.management.ThreadMXBean sunBean) {
+        if (base instanceof com.sun.management.ThreadMXBean) {
+            com.sun.management.ThreadMXBean sunBean = (com.sun.management.ThreadMXBean) base;
             if (sunBean.isThreadAllocatedMemorySupported() && !sunBean.isThreadAllocatedMemoryEnabled()) {
                 sunBean.setThreadAllocatedMemoryEnabled(true);
             }
@@ -293,7 +299,7 @@ public final class JMeterVariablesJmhEquivalenceBench {
 
                     try {
                         startBarrier.await();
-                        long threadIdJvm = Thread.currentThread().threadId();
+                        long threadIdJvm = currentThreadId();
                         long allocBefore = (allocBean != null) ? allocBean.getThreadAllocatedBytes(threadIdJvm) : 0L;
 
                         int batchSize = Math.max(1, opsPerThreadPerIter / 8);
