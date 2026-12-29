@@ -429,8 +429,8 @@ inline int run_jmh_microbench_suite_json() {
     for (int vus : kVuLevels) {
       const int warmup_iters = 3;
       const int measure_iters = 5;
-      int ops_per_vu = (w_idx == 2) ? 4096 : 16384;
-      if (vus >= 64) {
+      int ops_per_vu = (w_idx == 0) ? 25000 : ((w_idx == 2) ? 4096 : 16384);
+      if (vus >= 64 && w_idx != 0) {
         ops_per_vu = (w_idx == 2) ? 1024 : 4096;
       }
 
@@ -460,7 +460,12 @@ inline int run_jmh_microbench_suite_json() {
         std::vector<std::vector<int64_t>> worker_samples(
             static_cast<size_t>(worker_cnt));
 
-        const auto t0 = std::chrono::steady_clock::now();
+        // Apple-to-apple start/end barrier symmetry with JMeterVariablesJmhEquivalenceBench.java:
+        // exclude pthread_create() and pthread_join() overhead from [t0, t1].
+        std::atomic<int> ready_cnt{0};
+        std::atomic<bool> go_flag{false};
+        std::atomic<int> done_cnt{0};
+
         std::vector<std::thread> pool;
         pool.reserve(static_cast<size_t>(worker_cnt));
 
@@ -470,6 +475,11 @@ inline int run_jmh_microbench_suite_json() {
             std::array<char, 256> buf{};
             auto& loc_samples = worker_samples[static_cast<size_t>(wid)];
             if (is_measure) loc_samples.reserve(32);
+
+            ready_cnt.fetch_add(1, std::memory_order_acq_rel);
+            while (!go_flag.load(std::memory_order_acquire)) {
+              std::this_thread::yield();
+            }
 
             for (int vid = wid; vid < vus; vid += worker_cnt) {
               AlignedNativeVuSlot64* slot = &slots[static_cast<size_t>(vid)];
@@ -482,6 +492,7 @@ inline int run_jmh_microbench_suite_json() {
               ctx.grant_token = "GRT-7730-X9";
 
               const int batch_sz = std::max(1, ops_per_vu / 4);
+              int batch_rem = batch_sz;
               auto bt0 = std::chrono::steady_clock::now();
 
               for (int op = 0; op < ops_per_vu; ++op) {
@@ -513,23 +524,36 @@ inline int run_jmh_microbench_suite_json() {
                   bh.consume_sv(out);
                 }
 
-                if (is_measure && ((op + 1) % batch_sz == 0)) {
-                  const auto bt1 = std::chrono::steady_clock::now();
-                  const int64_t per_op = std::max<int64_t>(
-                      1, std::chrono::duration_cast<std::chrono::nanoseconds>(
-                             bt1 - bt0)
-                                 .count() /
-                             batch_sz);
-                  loc_samples.push_back(per_op);
-                  bt0 = bt1;
+                if (--batch_rem == 0) {
+                  batch_rem = batch_sz;
+                  if (is_measure) {
+                    const auto bt1 = std::chrono::steady_clock::now();
+                    const int64_t per_op = std::max<int64_t>(
+                        1, std::chrono::duration_cast<std::chrono::nanoseconds>(
+                               bt1 - bt0)
+                                   .count() /
+                               batch_sz);
+                    loc_samples.push_back(per_op);
+                    bt0 = bt1;
+                  }
                 }
               }
             }
             worker_bh[static_cast<size_t>(wid)] = bh.flush();
+            done_cnt.fetch_add(1, std::memory_order_acq_rel);
           });
         }
-        for (auto& th : pool) th.join();
+
+        while (ready_cnt.load(std::memory_order_acquire) < worker_cnt) {
+          std::this_thread::yield();
+        }
+        const auto t0 = std::chrono::steady_clock::now();
+        go_flag.store(true, std::memory_order_release);
+        while (done_cnt.load(std::memory_order_acquire) < worker_cnt) {
+          std::this_thread::yield();
+        }
         const auto t1 = std::chrono::steady_clock::now();
+        for (auto& th : pool) th.join();
 
         if (is_measure) {
           total_measure_ns += std::max<int64_t>(

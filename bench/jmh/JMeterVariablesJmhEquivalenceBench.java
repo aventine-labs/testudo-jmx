@@ -280,7 +280,10 @@ public final class JMeterVariablesJmhEquivalenceBench {
 
         for (int iter = 0; iter < totalIters; iter++) {
             final boolean isMeasure = (iter >= warmupIters);
-            final CyclicBarrier startBarrier = new CyclicBarrier(vus + 1);
+            final long[] t0Holder = new long[1];
+            final CyclicBarrier startBarrier = new CyclicBarrier(vus + 1, () -> {
+                t0Holder[0] = System.nanoTime();
+            });
             final CyclicBarrier endBarrier = new CyclicBarrier(vus + 1);
             final long[] threadChecksums = new long[vus];
             final long[] threadAllocBytes = new long[vus];
@@ -353,9 +356,8 @@ public final class JMeterVariablesJmhEquivalenceBench {
             }
 
             startBarrier.await();
-            long t0 = System.nanoTime();
             endBarrier.await();
-            long elapsedNs = Math.max(1L, System.nanoTime() - t0);
+            long elapsedNs = Math.max(1L, System.nanoTime() - t0Holder[0]);
 
             for (int t = 0; t < vus; t++) {
                 threads[t].join();
