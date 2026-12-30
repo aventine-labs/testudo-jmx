@@ -23,7 +23,7 @@ jobs:
           - os: ubuntu-22.04-arm
             artifact: testudo-jmx-linux-aarch64
             cxx: g++
-          - os: macos-15
+          - os: macos-26
             artifact: testudo-jmx-darwin-arm64
             cxx: clang++
     steps:
